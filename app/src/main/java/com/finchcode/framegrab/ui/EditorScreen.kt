@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -320,7 +321,7 @@ private fun Editor(
             }
 
             // video
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1.2f).fillMaxWidth()) {
                 AndroidView(
                     factory = {
                         PlayerView(it).apply {
@@ -352,6 +353,7 @@ private fun Editor(
             // control panel
             Column(
                 Modifier
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .background(Fg.Surface)
@@ -363,6 +365,7 @@ private fun Editor(
                         .clip(CircleShape).background(Fg.Line),
                 )
                 Spacer(Modifier.height(12.dp))
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Timeline(
                     thumbs = thumbs,
                     fraction = if (last > 0) frame / last.toFloat() else 0f,
@@ -387,7 +390,7 @@ private fun Editor(
                     Box(
                         Modifier
                             .pressScale(src2)
-                            .size(58.dp)
+                            .size(50.dp)
                             .clip(CircleShape)
                             .background(Brush.linearGradient(listOf(Fg.Violet, Fg.Coral)))
                             .clickable(interactionSource = src2, indication = null) {
@@ -400,13 +403,13 @@ private fun Editor(
                     ) {
                         Icon(
                             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "播放",
-                            tint = Color.White, modifier = Modifier.size(32.dp),
+                            tint = Color.White, modifier = Modifier.size(28.dp),
                         )
                     }
                     StepButton(Icons.Rounded.ChevronRight, "1f") { player.pause(); seekFrame(frame + 1) }
                     StepButton(Icons.Rounded.KeyboardDoubleArrowRight, "1s") { player.pause(); seekFrame(frame + sec) }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
 
                 // modes
                 ModeTabs(mode) { mode = it }
@@ -426,6 +429,8 @@ private fun Editor(
                 }
                 Spacer(Modifier.height(12.dp))
 
+                }
+                Spacer(Modifier.height(8.dp))
                 // shutter row
                 if (mode != Mode.MANUAL) ExtractBar(
                     mode, planned,
@@ -509,7 +514,7 @@ private fun Timeline(
     Box(
         Modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Fg.Surface2)
             .pointerInput(Unit) {
@@ -582,7 +587,7 @@ private fun StepButton(icon: ImageVector, label: String, onClick: () -> Unit) {
         Box(
             Modifier
                 .pressScale(src)
-                .size(46.dp)
+                .size(40.dp)
                 .clip(CircleShape)
                 .background(Fg.Surface2)
                 .clickable(interactionSource = src, indication = null, onClick = onClick),
@@ -659,7 +664,7 @@ private fun Hint(text: String) {
 
 @Composable
 private fun Label(text: String) {
-    Text(text, color = Fg.Sub, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+    Text(text, color = Fg.Sub, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
 }
 
 @Composable
@@ -680,13 +685,13 @@ private fun Segmented(items: List<String>, selected: Int, modifier: Modifier, on
             Box(
                 Modifier
                     .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .background(if (on) Color.White else Color.Transparent)
                     .clickable { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t, color = if (on) Fg.Ink else Fg.Sub, fontSize = 17.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+                Text(t, color = if (on) Fg.Ink else Fg.Sub, fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
             }
         }
     }
@@ -696,16 +701,16 @@ private fun Segmented(items: List<String>, selected: Int, modifier: Modifier, on
 private fun GradToggle(text: String, on: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .height(42.dp)
+            .clip(RoundedCornerShape(21.dp))
             .then(if (on) Modifier.background(Fg.Hot) else Modifier.background(Fg.Surface2))
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Face, null, tint = if (on) Color.White else Fg.Sub, modifier = Modifier.size(24.dp))
+        Icon(Icons.Rounded.Face, null, tint = if (on) Color.White else Fg.Sub, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(10.dp))
-        Text(text, color = if (on) Color.White else Fg.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(text, color = if (on) Color.White else Fg.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -727,7 +732,7 @@ private fun ModeTabs(mode: Mode, onSelect: (Mode) -> Unit) {
                     Icon(m.icon, null, tint = if (sel) Fg.Text else Fg.Sub, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        m.short, color = if (sel) Fg.Text else Fg.Sub, fontSize = 18.sp,
+                        m.short, color = if (sel) Fg.Text else Fg.Sub, fontSize = 16.sp,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
@@ -750,24 +755,24 @@ private fun ExtractBar(mode: Mode, planned: Int, spec: String, onExtract: () -> 
         Column(Modifier.weight(1f)) {
             Text(
                 if (mode == Mode.SMART) "最多 $planned 张照片" else "≈ $planned 张照片",
-                color = Fg.Text, fontSize = 26.sp, fontWeight = FontWeight.Black,
+                color = Fg.Text, fontSize = 21.sp, fontWeight = FontWeight.Black,
             )
-            Text(spec, color = Fg.Sub, fontSize = 14.sp)
+            Text(spec, color = Fg.Sub, fontSize = 13.sp)
         }
         val src = remember { MutableInteractionSource() }
         Row(
             Modifier
                 .pressScale(src)
-                .height(64.dp)
-                .clip(RoundedCornerShape(32.dp))
+                .height(54.dp)
+                .clip(RoundedCornerShape(27.dp))
                 .background(Fg.Hot)
                 .clickable(interactionSource = src, indication = null, onClick = onExtract)
-                .padding(horizontal = 30.dp),
+                .padding(horizontal = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(10.dp))
-            Text("提取", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text("提取", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -778,7 +783,7 @@ private fun RangeRow(info: VideoInfo, start: Int, end: Int, onStart: () -> Unit,
         RangeBtn(Icons.Rounded.SkipPrevious, "开始 ${clock1(info.timeOf(start))}", Modifier.weight(1f), onStart)
         RangeBtn(Icons.Rounded.SkipNext, "结束 ${clock1(info.timeOf(end))}", Modifier.weight(1f), onEnd)
         Box(
-            Modifier.size(52.dp).clip(CircleShape).background(Fg.Surface2).clickable(onClick = onReset),
+            Modifier.size(44.dp).clip(CircleShape).background(Fg.Surface2).clickable(onClick = onReset),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.RestartAlt, "全片", tint = Fg.Sub, modifier = Modifier.size(24.dp)) }
     }
@@ -788,17 +793,17 @@ private fun RangeRow(info: VideoInfo, start: Int, end: Int, onStart: () -> Unit,
 private fun RangeBtn(icon: ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier
-            .height(52.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .height(44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(Fg.Surface2)
-            .border(1.dp, Fg.Line, RoundedCornerShape(26.dp))
+            .border(1.dp, Fg.Line, RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = Fg.Text, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(text, color = Fg.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Icon(icon, null, tint = Fg.Text, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = Fg.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }

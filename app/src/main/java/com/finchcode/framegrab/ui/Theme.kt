@@ -181,18 +181,18 @@ fun Pill(text: String, selected: Boolean, color: Color = Fg.Amber, icon: ImageVe
 fun GradChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
-            .height(46.dp)
-            .widthIn(min = 56.dp)
-            .clip(RoundedCornerShape(23.dp))
+            .height(38.dp)
+            .widthIn(min = 48.dp)
+            .clip(RoundedCornerShape(19.dp))
             .then(if (selected) Modifier.background(Fg.Hot) else Modifier.background(Fg.Surface2))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
             color = if (selected) Color.White else Fg.Text,
-            fontSize = 17.sp,
+            fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
