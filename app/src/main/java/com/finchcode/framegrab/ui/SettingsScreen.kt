@@ -42,7 +42,8 @@ import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
-    val prefs = remember { Prefs(LocalContext.current) }
+    val appCtx = LocalContext.current
+    val prefs = remember { Prefs(appCtx) }
     var format by remember { mutableStateOf(prefs.format) }
     var quality by remember { mutableIntStateOf(prefs.quality) }
     var scale by remember { mutableIntStateOf(prefs.scale) }
