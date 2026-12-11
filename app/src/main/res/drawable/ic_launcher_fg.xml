@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- film frame -->
+    <path android:fillColor="#FFB547"
+        android:pathData="M36,34h36a6,6 0,0 1,6 6v28a6,6 0,0 1,-6 6h-36a6,6 0,0 1,-6 -6v-28a6,6 0,0 1,6 -6zM38,44v20h32v-20z" />
+    <!-- perforations -->
+    <path android:fillColor="#15151C"
+        android:pathData="M37,37h4v4h-4zM47,37h4v4h-4zM57,37h4v4h-4zM67,37h4v4h-4zM37,67h4v4h-4zM47,67h4v4h-4zM57,67h4v4h-4zM67,67h4v4h-4z" />
+    <!-- shutter dot -->
+    <path android:fillColor="#FF6B5B"
+        android:pathData="M54,54m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+</vector>
