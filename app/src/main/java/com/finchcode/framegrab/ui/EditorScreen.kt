@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -87,6 +89,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -321,7 +324,8 @@ private fun Editor(
             }
 
             // video
-            Box(Modifier.weight(1.2f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.align(Alignment.Center).aspectRatio(info.width.toFloat() / info.height)) {
                 AndroidView(
                     factory = {
                         PlayerView(it).apply {
@@ -333,6 +337,7 @@ private fun Editor(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+                }
                 Row(
                     Modifier
                         .padding(12.dp)
@@ -353,7 +358,7 @@ private fun Editor(
             // control panel
             Column(
                 Modifier
-                    .weight(1f, fill = false)
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.64f).dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .background(Fg.Surface)

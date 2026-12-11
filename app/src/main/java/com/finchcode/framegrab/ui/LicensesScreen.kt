@@ -40,7 +40,7 @@ private val CREDITS = listOf(
     Credit("AndroidX Media3 · ExoPlayer", "Apache-2.0", "视频播放与逐帧定位", "github.com/androidx/media"),
     Credit("Coil", "Apache-2.0", "相册与缩略图的图片加载", "github.com/coil-kt/coil"),
     Credit("Google ML Kit · 人脸检测", "ML Kit 条款", "智能模式里“睁眼和微笑优先”的离线人脸检测，模型随应用打包，不联网", "developers.google.com/ml-kit"),
-    Credit("Android 平台组件", "Apache-2.0", "MediaMetadataRetriever、MediaCodec、MediaStore 等系统接口", "source.android.com"),
+    Credit("Android 平台组件", "Apache-2.0", "MediaMetadataRetriever、MediaCodec、MediaStore 等系统 API", "source.android.com"),
 )
 
 @Composable
