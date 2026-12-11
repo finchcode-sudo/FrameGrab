@@ -23,6 +23,11 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
 
 // ---------------------------------------------------------------- video info
 
@@ -265,17 +270,23 @@ object Saver {
 // ---------------------------------------------------------------- planning
 
 data class Params(
-    val intervalIdx: Int = 2,
+    val intervalIdx: Int = 3,
     val perSecond: Int = 5,
-    val count: Int = 30,
-    val smart: Int = 12,
-    val before: Int = 10,
-    val after: Int = 10,
+    val count: Int = 20,
+    val smart: Int = 10,
+    val diversity: Int = 1,
+    val facePref: Boolean = true,
+    val burstIdx: Int = 0,
 ) {
     val intervalSec: Float get() = INTERVALS[intervalIdx.coerceIn(0, INTERVALS.lastIndex)]
+    val burstSec: Float get() = BURSTS[burstIdx.coerceIn(0, BURSTS.lastIndex)]
 
     companion object {
-        val INTERVALS = listOf(0.5f, 1f, 2f, 3f, 5f, 10f, 15f, 30f, 60f)
+        val INTERVALS = listOf(0.1f, 0.25f, 0.5f, 1f, 2f, 3f, 5f, 10f, 15f, 30f, 60f)
+        val BURSTS = listOf(0.25f, 0.5f, 1f, 2f)
+        val COUNTS = listOf(5, 10, 20, 30, 50, 100, 200, 300)
+        val SMARTS = listOf(5, 10, 20, 30, 50)
+        val PER_SEC = listOf(1, 2, 3, 5, 10, 15, 24, 30, 60)
     }
 }
 
@@ -296,7 +307,10 @@ object Planner {
                 if (e == s || n <= 1) listOf(s)
                 else (0 until n).map { s + ((e - s).toLong() * it / (n - 1)).toInt() }.distinct()
             }
-            Mode.BURST -> ((cur - p.before).coerceAtLeast(0)..(cur + p.after).coerceAtMost(last)).toList()
+            Mode.BURST -> {
+                val r = (p.burstSec * info.fps).roundToInt().coerceAtLeast(1)
+                ((cur - r).coerceAtLeast(0)..(cur + r).coerceAtMost(last)).toList()
+            }
         }
     }
 
@@ -316,32 +330,61 @@ object Planner {
 // ---------------------------------------------------------------- smart pick
 
 object Smart {
-    /** Picks the sharpest, least-similar frames in [range]. */
+    /** Picks the sharpest, least-similar frames in [range]; optionally prefers open eyes and smiles. */
     fun pick(
         src: FrameSource,
         range: IntRange,
         count: Int,
+        diversity: Int,
+        facePref: Boolean,
         progress: (Float) -> Unit,
         cancelled: () -> Boolean,
     ): List<Int> {
         val total = range.last - range.first + 1
-        val k = min(total, max(count * 5, 40)).coerceAtMost(240)
+        val k = min(total, max(count * 6, 60)).coerceAtMost(300)
         val cands = (0 until k).map { range.first + (it.toLong() * (total - 1) / max(1, k - 1)).toInt() }.distinct()
-        data class C(val idx: Int, val sharp: Double, val hash: Long)
+        data class C(val idx: Int, val sharp: Double, val face: Float, val hash: Long)
+
+        val detector: FaceDetector? = if (facePref) runCatching {
+            FaceDetection.getClient(
+                FaceDetectorOptions.Builder()
+                    .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                    .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+                    .build(),
+            )
+        }.getOrNull() else null
 
         val scored = ArrayList<C>()
-        for ((i, idx) in cands.withIndex()) {
-            if (cancelled()) return emptyList()
-            val b = src.small(idx, 256)
-            if (b != null) {
-                scored += C(idx, sharpness(b), dhash(b))
-                b.recycle()
+        try {
+            for ((i, idx) in cands.withIndex()) {
+                if (cancelled()) return emptyList()
+                val b = src.small(idx, 320)
+                if (b != null) {
+                    val face = if (detector != null) faceScore(detector, b) else 0.5f
+                    scored += C(idx, sharpness(b), face, dhash(b))
+                    b.recycle()
+                }
+                progress((i + 1f) / cands.size)
             }
-            progress((i + 1f) / cands.size)
+        } finally {
+            detector?.close()
         }
-        val sorted = scored.sortedByDescending { it.sharp }
+        if (scored.isEmpty()) return emptyList()
+
+        val maxSharp = scored.maxOf { it.sharp }.coerceAtLeast(1e-6)
+        fun score(c: C): Double {
+            val sh = Math.sqrt(c.sharp / maxSharp)
+            return if (detector != null) sh * 0.5 + c.face * 0.5 else sh
+        }
+
+        val sorted = scored.sortedByDescending { score(it) }
+        val ths = when (diversity) {
+            0 -> intArrayOf(4, 2, 0, -1)
+            2 -> intArrayOf(16, 12, 8, 4, 0, -1)
+            else -> intArrayOf(9, 6, 3, 0, -1)
+        }
         val picked = ArrayList<C>()
-        for (th in intArrayOf(14, 10, 6, 3, -1)) {
+        for (th in ths) {
             picked.clear()
             for (c in sorted) {
                 if (picked.size >= count) break
@@ -350,6 +393,21 @@ object Smart {
             if (picked.size >= min(count, sorted.size)) break
         }
         return picked.map { it.idx }.sorted()
+    }
+
+    private fun faceScore(d: FaceDetector, b: Bitmap): Float {
+        val faces = try {
+            Tasks.await(d.process(InputImage.fromBitmap(b, 0)))
+        } catch (_: Exception) {
+            return 0.5f
+        }
+        if (faces.isEmpty()) return 0.5f
+        return faces.map { f ->
+            val l = f.leftEyeOpenProbability ?: 0.5f
+            val r = f.rightEyeOpenProbability ?: 0.5f
+            val sm = f.smilingProbability ?: 0.3f
+            min(l, r) * 0.65f + sm * 0.35f
+        }.average().toFloat()
     }
 
     private fun gray(b: Bitmap, w: Int, h: Int): IntArray {
@@ -498,4 +556,9 @@ fun duration(ms: Long): String {
     val s = max(0L, ms) / 1000
     return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
     else String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+}
+
+fun clock1(ms: Long): String {
+    val t = max(0L, ms)
+    return String.format(Locale.US, "%d:%02d.%d", t / 60000, (t / 1000) % 60, (t % 1000) / 100)
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,17 +36,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object Fg {
-    val Bg = Color(0xFF0B0B0F)
-    val Surface = Color(0xFF15151C)
-    val Surface2 = Color(0xFF1E1E28)
-    val Line = Color(0xFF2A2A36)
-    val Text = Color(0xFFF2F0EA)
-    val Sub = Color(0xFF9A98A6)
-    val Ink = Color(0xFF1A1206)
+    val Bg = Color(0xFF0D0A17)
+    val Surface = Color(0xFF171225)
+    val Surface2 = Color(0xFF221B33)
+    val Line = Color(0xFF30274A)
+    val Text = Color(0xFFF4F0FF)
+    val Sub = Color(0xFFA59CBF)
+    val Ink = Color(0xFF140B2B)
 
-    val Amber = Color(0xFFFFB547)
-    val Coral = Color(0xFFFF6B5B)
-    val Violet = Color(0xFF9B8CFF)
+    val Amber = Color(0xFFB69CFF)
+    val Coral = Color(0xFFFF7EB6)
+    val Violet = Color(0xFF8C7CFF)
     val Sky = Color(0xFF5AB8FF)
     val Teal = Color(0xFF3DD9C1)
     val Lime = Color(0xFFB6E35A)
@@ -172,6 +173,27 @@ fun Pill(text: String, selected: Boolean, color: Color = Fg.Amber, icon: ImageVe
             color = if (selected) color else Fg.Text,
             fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+fun GradChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(46.dp)
+            .widthIn(min = 56.dp)
+            .clip(RoundedCornerShape(23.dp))
+            .then(if (selected) Modifier.background(Fg.Hot) else Modifier.background(Fg.Surface2))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = if (selected) Color.White else Fg.Text,
+            fontSize = 17.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
 }

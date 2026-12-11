@@ -10,7 +10,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +36,11 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.rounded.Pause
@@ -108,7 +113,9 @@ import com.finchcode.framegrab.core.Planner
 import com.finchcode.framegrab.core.Session
 import com.finchcode.framegrab.core.Smart
 import com.finchcode.framegrab.core.VideoInfo
+import com.finchcode.framegrab.core.Prefs
 import com.finchcode.framegrab.core.clock
+import com.finchcode.framegrab.core.clock1
 import com.finchcode.framegrab.core.duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -116,7 +123,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -221,6 +230,7 @@ private fun Editor(
     var lastUri by remember { mutableStateOf<String?>(null) }
     var lastSession by remember { mutableStateOf<String?>(null) }
     val flash = remember { Animatable(0f) }
+    val prefs = remember { Prefs(ctx) }
 
     val thumbs = remember(info) { mutableStateListOf<ImageBitmap?>().apply { repeat(THUMBS) { add(null) } } }
     LaunchedEffect(info) {
@@ -233,7 +243,7 @@ private fun Editor(
 
     val planned = when (mode) {
         Mode.MANUAL -> 1
-        Mode.SMART -> params.smart
+        Mode.SMART -> min(params.smart, rangeEnd - rangeStart + 1)
         else -> Planner.plan(mode, params, info, rangeStart, rangeEnd, frame).size
     }
 
@@ -265,7 +275,7 @@ private fun Editor(
             val frames = if (m == Mode.SMART) {
                 task = TaskState("正在分析画面…", 0, 100, true)
                 withContext(Dispatchers.IO) {
-                    Smart.pick(src, a..b, p.smart, { task = TaskState("正在分析画面…", (it * 100).toInt(), 100, true) }, { cancel.get() })
+                    Smart.pick(src, a..b, p.smart, p.diversity, p.facePref, { task = TaskState("正在分析画面…", (it * 100).toInt(), 100, true) }, { cancel.get() })
                 }
             } else Planner.plan(m, p, info, a, b, cur)
             if (cancel.get() || frames.isEmpty()) {
@@ -360,6 +370,7 @@ private fun Editor(
                     end = if (last > 0) rangeEnd / last.toFloat() else 1f,
                     showRange = mode.usesRange,
                     onSeek = { f -> player.pause(); seekFrame((f * last).roundToInt()) },
+                    onRange = { a, b -> rangeStart = (a * last).roundToInt(); rangeEnd = (b * last).roundToInt() },
                 )
                 Spacer(Modifier.height(12.dp))
 
@@ -398,14 +409,7 @@ private fun Editor(
                 Spacer(Modifier.height(14.dp))
 
                 // modes
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Mode.entries.forEach { m ->
-                        Pill(m.short, mode == m, m.color, m.icon) { mode = m }
-                    }
-                }
+                ModeTabs(mode) { mode = it }
                 Spacer(Modifier.height(10.dp))
 
                 Column(Modifier.fillMaxWidth().animateContentSize()) {
@@ -423,7 +427,10 @@ private fun Editor(
                 Spacer(Modifier.height(12.dp))
 
                 // shutter row
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (mode != Mode.MANUAL) ExtractBar(
+                    mode, planned,
+                    "${info.width * prefs.scale / 100}×${info.height * prefs.scale / 100} · ${prefs.format.label}",
+                ) { shoot() } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         Box(
                             Modifier
@@ -492,8 +499,13 @@ private fun Timeline(
     end: Float,
     showRange: Boolean,
     onSeek: (Float) -> Unit,
+    onRange: (Float, Float) -> Unit,
 ) {
     val seek by rememberUpdatedState(onSeek)
+    val range by rememberUpdatedState(onRange)
+    val s0 by rememberUpdatedState(start)
+    val e0 by rememberUpdatedState(end)
+    val show by rememberUpdatedState(showRange)
     Box(
         Modifier
             .fillMaxWidth()
@@ -504,12 +516,29 @@ private fun Timeline(
                 detectTapGestures { seek((it.x / size.width).coerceIn(0f, 1f)) }
             }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { seek((it.x / size.width).coerceIn(0f, 1f)) },
-                ) { change, _ ->
-                    change.consume()
-                    seek((change.position.x / size.width).coerceIn(0f, 1f))
-                }
+                var target = 0
+                detectDragGestures(
+                    onDragStart = { o ->
+                        val f = (o.x / size.width).coerceIn(0f, 1f)
+                        val slop = 32.dp.toPx() / size.width
+                        target = when {
+                            show && abs(f - s0) < slop && abs(f - s0) <= abs(f - e0) -> 1
+                            show && abs(f - e0) < slop -> 2
+                            else -> 0
+                        }
+                        if (target == 0) seek(f)
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                        val gap = 0.003f
+                        when (target) {
+                            1 -> range(maxOf(0f, minOf(f, e0 - gap)), e0)
+                            2 -> range(s0, minOf(1f, maxOf(f, s0 + gap)))
+                            else -> seek(f)
+                        }
+                    },
+                )
             },
     ) {
         Row(Modifier.fillMaxSize()) {
@@ -526,11 +555,17 @@ private fun Timeline(
                 val shade = Color.Black.copy(alpha = 0.62f)
                 drawRect(shade, Offset.Zero, Size(w * start, h))
                 drawRect(shade, Offset(w * end, 0f), Size(w * (1 - end), h))
-                val bw = 3.dp.toPx()
-                drawRect(Fg.Amber, Offset(w * start, 0f), Size(bw, h))
-                drawRect(Fg.Amber, Offset(w * end - bw, 0f), Size(bw, h))
-                drawRect(Fg.Amber, Offset(w * start, 0f), Size(w * (end - start), 2.dp.toPx()))
-                drawRect(Fg.Amber, Offset(w * start, h - 2.dp.toPx()), Size(w * (end - start), 2.dp.toPx()))
+                val line = 2.dp.toPx()
+                drawRect(Fg.Amber, Offset(w * start, 0f), Size(w * (end - start), line))
+                drawRect(Fg.Amber, Offset(w * start, h - line), Size(w * (end - start), line))
+                val hw = 14.dp.toPx()
+                val r = CornerRadius(8.dp.toPx())
+                drawRoundRect(Fg.Coral, Offset(w * start, 0f), Size(hw, h), r)
+                drawRoundRect(Fg.Coral, Offset(w * end - hw, 0f), Size(hw, h), r)
+                val gl = 3.dp.toPx()
+                val gh = h * 0.45f
+                drawRoundRect(Color.White, Offset(w * start + hw / 2 - gl / 2, (h - gh) / 2), Size(gl, gh), CornerRadius(gl / 2))
+                drawRoundRect(Color.White, Offset(w * end - hw / 2 - gl / 2, (h - gh) / 2), Size(gl, gh), CornerRadius(gl / 2))
             }
             val pw = 4.dp.toPx()
             val x = (w * fraction - pw / 2).coerceIn(0f, w - pw)
@@ -578,106 +613,192 @@ private fun Shutter(icon: ImageVector, onClick: () -> Unit) {
     ) { Icon(icon, "快门", tint = Fg.Ink, modifier = Modifier.size(30.dp)) }
 }
 
+private fun fmtSec(f: Float): String = if (f % 1f == 0f) "${f.toInt()} s" else "$f s"
+
 @Composable
 private fun Options(mode: Mode, p: Params, info: VideoInfo, onChange: (Params) -> Unit) {
     when (mode) {
-        Mode.MANUAL -> Hint("暂停在想要的画面按快门，播放中也可以按。照片保持视频原始分辨率。")
+        Mode.MANUAL -> Hint("暂停在想要的画面并按快门，播放时也可以按。照片保持视频的完整分辨率。")
         Mode.SMART -> {
-            Hint("在区间内分析清晰度与相似度，自动挑出最清晰、最不重复的画面。")
-            ValueSlider("挑选数量", "${p.smart} 张", p.smart.toFloat(), 3f..60f, 0, mode.color) {
-                onChange(p.copy(smart = it.roundToInt()))
+            Label("精选数量")
+            ChipRow(Params.SMARTS.map { "$it" }, Params.SMARTS.indexOf(p.smart)) { onChange(p.copy(smart = Params.SMARTS[it])) }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("差异度", color = Fg.Sub, fontSize = 15.sp, modifier = Modifier.padding(end = 14.dp))
+                Segmented(listOf("低", "中", "高"), p.diversity, Modifier.weight(1f)) { onChange(p.copy(diversity = it)) }
             }
+            Spacer(Modifier.height(10.dp))
+            GradToggle("睁眼和微笑优先", p.facePref) { onChange(p.copy(facePref = !p.facePref)) }
         }
         Mode.INTERVAL -> {
-            val sec = p.intervalSec
-            val label = if (sec < 1f) "0.5 秒一张" else "${sec.roundToInt()} 秒一张"
-            ValueSlider("间隔", label, p.intervalIdx.toFloat(), 0f..Params.INTERVALS.lastIndex.toFloat(), Params.INTERVALS.size - 2, mode.color) {
-                onChange(p.copy(intervalIdx = it.roundToInt()))
-            }
+            Label("每隔多久一张")
+            ChipRow(Params.INTERVALS.map { fmtSec(it) }, p.intervalIdx) { onChange(p.copy(intervalIdx = it)) }
         }
         Mode.PER_SECOND -> {
-            val maxN = max(2, info.fps.roundToInt())
-            val n = p.perSecond.coerceIn(1, maxN)
-            val label = if (n >= maxN) "每秒 $n 张（每一帧）" else "每秒 $n 张"
-            ValueSlider("密度", label, n.toFloat(), 1f..maxN.toFloat(), maxN - 2, mode.color) {
-                onChange(p.copy(perSecond = it.roundToInt()))
-            }
+            Label("每秒张数")
+            val fpsI = max(1, info.fps.roundToInt())
+            val opts = (Params.PER_SEC.filter { it < fpsI } + fpsI).distinct()
+            val sel = opts.indexOfFirst { it >= p.perSecond }.let { if (it < 0) opts.lastIndex else it }
+            ChipRow(opts.map { if (it == fpsI) "每帧" else "$it" }, sel) { onChange(p.copy(perSecond = opts[it])) }
         }
-        Mode.COUNT -> ValueSlider("总数", "共 ${p.count} 张", p.count.toFloat(), 2f..300f, 0, mode.color) {
-            onChange(p.copy(count = it.roundToInt()))
+        Mode.COUNT -> {
+            Label("照片数量")
+            ChipRow(Params.COUNTS.map { "$it" }, Params.COUNTS.indexOf(p.count)) { onChange(p.copy(count = Params.COUNTS[it])) }
         }
         Mode.BURST -> {
-            ValueSlider("之前", "${p.before} 帧", p.before.toFloat(), 0f..90f, 0, mode.color) {
-                onChange(p.copy(before = it.roundToInt()))
-            }
-            ValueSlider("之后", "${p.after} 帧", p.after.toFloat(), 0f..90f, 0, mode.color) {
-                onChange(p.copy(after = it.roundToInt()))
-            }
+            Label("当前位置前后的每一帧")
+            ChipRow(Params.BURSTS.map { "±" + fmtSec(it) }, p.burstIdx) { onChange(p.copy(burstIdx = it)) }
         }
     }
 }
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, color = Fg.Sub, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(vertical = 4.dp))
+    Text(text, color = Fg.Sub, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 6.dp))
 }
 
 @Composable
-private fun ValueSlider(
-    title: String,
-    value: String,
-    v: Float,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    color: Color,
-    onChange: (Float) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Fg.Sub, fontSize = 13.sp, modifier = Modifier.width(56.dp))
-        Slider(
-            value = v.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            steps = steps.coerceAtLeast(0),
-            modifier = Modifier.weight(1f).height(36.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = color,
-                activeTrackColor = color,
-                inactiveTrackColor = Fg.Line,
-                activeTickColor = Color.Transparent,
-                inactiveTickColor = Color.Transparent,
-            ),
-        )
-        Text(
-            value, color = Fg.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.End, modifier = Modifier.width(112.dp),
-        )
+private fun Label(text: String) {
+    Text(text, color = Fg.Sub, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+}
+
+@Composable
+private fun ChipRow(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        labels.forEachIndexed { i, l -> GradChip(l, i == selected) { onSelect(i) } }
+    }
+}
+
+@Composable
+private fun Segmented(items: List<String>, selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
+    Row(modifier.clip(RoundedCornerShape(24.dp)).background(Fg.Surface2).padding(4.dp)) {
+        items.forEachIndexed { i, t ->
+            val on = i == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (on) Color.White else Color.Transparent)
+                    .clickable { onSelect(i) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(t, color = if (on) Fg.Ink else Fg.Sub, fontSize = 17.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradToggle(text: String, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .then(if (on) Modifier.background(Fg.Hot) else Modifier.background(Fg.Surface2))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Face, null, tint = if (on) Color.White else Fg.Sub, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = if (on) Color.White else Fg.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ModeTabs(mode: Mode, onSelect: (Mode) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        Mode.entries.forEach { m ->
+            val sel = m == mode
+            Column(
+                Modifier
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(m) }
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(m.icon, null, tint = if (sel) Fg.Text else Fg.Sub, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        m.short, color = if (sel) Fg.Text else Fg.Sub, fontSize = 18.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier
+                        .width(32.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .then(if (sel) Modifier.background(Fg.Hot) else Modifier),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtractBar(mode: Mode, planned: Int, spec: String, onExtract: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (mode == Mode.SMART) "最多 $planned 张照片" else "≈ $planned 张照片",
+                color = Fg.Text, fontSize = 26.sp, fontWeight = FontWeight.Black,
+            )
+            Text(spec, color = Fg.Sub, fontSize = 14.sp)
+        }
+        val src = remember { MutableInteractionSource() }
+        Row(
+            Modifier
+                .pressScale(src)
+                .height(64.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .background(Fg.Hot)
+                .clickable(interactionSource = src, indication = null, onClick = onExtract)
+                .padding(horizontal = 30.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("提取", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
 @Composable
 private fun RangeRow(info: VideoInfo, start: Int, end: Int, onStart: () -> Unit, onEnd: () -> Unit, onReset: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "${duration(info.timeOf(start))} – ${duration(info.timeOf(end))}",
-            color = Fg.Amber, fontSize = 13.sp, fontFamily = FontFamily.Monospace,
-            modifier = Modifier.weight(1f),
-        )
-        SmallChip("起点", onStart)
-        Spacer(Modifier.width(6.dp))
-        SmallChip("终点", onEnd)
-        Spacer(Modifier.width(6.dp))
-        SmallChip("全片", onReset)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        RangeBtn(Icons.Rounded.SkipPrevious, "开始 ${clock1(info.timeOf(start))}", Modifier.weight(1f), onStart)
+        RangeBtn(Icons.Rounded.SkipNext, "结束 ${clock1(info.timeOf(end))}", Modifier.weight(1f), onEnd)
+        Box(
+            Modifier.size(52.dp).clip(CircleShape).background(Fg.Surface2).clickable(onClick = onReset),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.RestartAlt, "全片", tint = Fg.Sub, modifier = Modifier.size(24.dp)) }
     }
 }
 
 @Composable
-private fun SmallChip(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(10.dp))
+private fun RangeBtn(icon: ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(26.dp))
             .background(Fg.Surface2)
+            .border(1.dp, Fg.Line, RoundedCornerShape(26.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) { Text(text, color = Fg.Text, fontSize = 13.sp) }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = Fg.Text, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = Fg.Text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
 }

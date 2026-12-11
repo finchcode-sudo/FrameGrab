@@ -8,6 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.finchcode.framegrab.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MotionPhotosOn
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -107,6 +109,17 @@ fun HomeScreen(
 
     val bars = WindowInsets.systemBars.asPaddingValues()
     Box(Modifier.fillMaxSize().background(Fg.Bg)) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF1B1235), Fg.Bg), endY = size.height * 0.6f))
+            drawCircle(
+                Brush.radialGradient(listOf(Fg.Violet.copy(alpha = 0.28f), Color.Transparent), Offset(size.width * 0.9f, size.height * 0.08f), size.width * 0.8f),
+                size.width * 0.8f, Offset(size.width * 0.9f, size.height * 0.08f),
+            )
+            drawCircle(
+                Brush.radialGradient(listOf(Fg.Coral.copy(alpha = 0.14f), Color.Transparent), Offset(0f, size.height * 0.55f), size.width * 0.7f),
+                size.width * 0.7f, Offset(0f, size.height * 0.55f),
+            )
+        }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -117,10 +130,10 @@ fun HomeScreen(
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Fg.Hot),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.PhotoLibrary, null, tint = Fg.Ink, modifier = Modifier.size(22.dp)) }
+                    Image(
+                        painterResource(R.drawable.logo), null,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)),
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("帧取", color = Fg.Text, fontSize = 24.sp, fontWeight = FontWeight.Black)
@@ -184,14 +197,14 @@ private fun Hero(onPick: () -> Unit, onBrowse: () -> Unit, onMotion: () -> Unit)
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF2B1F14), Color(0xFF1C1622), Color(0xFF14141B))))
+            .background(Brush.linearGradient(listOf(Color(0xFF3A2670), Color(0xFF26194A), Color(0xFF171028))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape),
     ) {
         // glow + film perforations
         Canvas(Modifier.matchParentSize()) {
             drawCircle(
                 Brush.radialGradient(
-                    listOf(Fg.Amber.copy(alpha = 0.35f), Color.Transparent),
+                    listOf(Fg.Coral.copy(alpha = 0.40f), Color.Transparent),
                     center = Offset(size.width * 0.95f, 0f), radius = size.width * 0.7f,
                 ),
                 radius = size.width * 0.7f, center = Offset(size.width * 0.95f, 0f),

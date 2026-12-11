@@ -29,7 +29,7 @@ enum class Mode(
     COUNT("按数量", "均匀分布在整段视频", Icons.Rounded.FormatListNumbered, Fg.Amber, true),
     BURST("连拍", "某一瞬间前后的每一帧", Icons.Rounded.BurstMode, Fg.Lime, false);
 
-    val short: String get() = if (this == MANUAL) "手动" else title
+    val short: String get() = title
 
     companion object {
         fun of(name: String): Mode = entries.firstOrNull { it.name == name } ?: MANUAL
