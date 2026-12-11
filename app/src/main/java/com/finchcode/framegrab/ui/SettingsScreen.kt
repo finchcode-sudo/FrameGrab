@@ -1,6 +1,7 @@
 package com.finchcode.framegrab.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -41,7 +43,7 @@ import com.finchcode.framegrab.core.Prefs
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
     val appCtx = LocalContext.current
     val prefs = remember { Prefs(appCtx) }
     var format by remember { mutableStateOf(prefs.format) }
@@ -124,6 +126,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                     "所有处理都在手机本地完成，应用没有联网权限。",
                     color = Fg.Sub, fontSize = 13.sp,
                 )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onLicenses).padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("开源许可与致谢", color = Fg.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = Fg.Sub)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }

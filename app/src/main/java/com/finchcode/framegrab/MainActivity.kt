@@ -30,6 +30,7 @@ import com.finchcode.framegrab.ui.EditorScreen
 import com.finchcode.framegrab.ui.Fg
 import com.finchcode.framegrab.ui.FrameGrabTheme
 import com.finchcode.framegrab.ui.HomeScreen
+import com.finchcode.framegrab.ui.LicensesScreen
 import com.finchcode.framegrab.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
@@ -62,6 +63,7 @@ sealed interface Route {
     data class Editor(val uri: Uri, val mode: Mode, val name: String?) : Route
     data class Album(val id: String) : Route
     data object Settings : Route
+    data object Licenses : Route
 }
 
 @Composable
@@ -117,7 +119,8 @@ fun App(incoming: MutableState<Uri?>) {
                 ) {
                     when (r) {
                         is Route.Album -> AlbumScreen(r.id, onBack = { pop() })
-                        is Route.Settings -> SettingsScreen(onBack = { pop() })
+                        is Route.Settings -> SettingsScreen(onBack = { pop() }, onLicenses = { push(Route.Licenses) })
+                        is Route.Licenses -> LicensesScreen(onBack = { pop() })
                         else -> {}
                     }
                 }
