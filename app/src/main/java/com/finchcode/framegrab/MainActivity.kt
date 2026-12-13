@@ -31,6 +31,7 @@ import com.finchcode.framegrab.ui.Fg
 import com.finchcode.framegrab.ui.FrameGrabTheme
 import com.finchcode.framegrab.ui.HomeScreen
 import com.finchcode.framegrab.ui.LicensesScreen
+import com.finchcode.framegrab.ui.MotionPickerScreen
 import com.finchcode.framegrab.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
@@ -64,6 +65,7 @@ sealed interface Route {
     data class Album(val id: String) : Route
     data object Settings : Route
     data object Licenses : Route
+    data object MotionPicker : Route
 }
 
 @Composable
@@ -95,6 +97,7 @@ fun App(incoming: MutableState<Uri?>) {
                     onOpen = { u, m, n -> push(Route.Editor(u, m, n)) },
                     onAlbum = { push(Route.Album(it)) },
                     onSettings = { push(Route.Settings) },
+                    onMotionPick = { push(Route.MotionPicker) },
                 )
                 is Route.Editor -> EditorScreen(
                     uri = base.uri,
@@ -121,6 +124,10 @@ fun App(incoming: MutableState<Uri?>) {
                         is Route.Album -> AlbumScreen(r.id, onBack = { pop() })
                         is Route.Settings -> SettingsScreen(onBack = { pop() }, onLicenses = { push(Route.Licenses) })
                         is Route.Licenses -> LicensesScreen(onBack = { pop() })
+                        is Route.MotionPicker -> MotionPickerScreen(
+                            onBack = { pop() },
+                            onPicked = { u, n -> stack.removeAt(stack.lastIndex); push(Route.Editor(u, Mode.MANUAL, n)) },
+                        )
                         else -> {}
                     }
                 }

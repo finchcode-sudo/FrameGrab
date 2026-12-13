@@ -78,6 +78,7 @@ fun HomeScreen(
     onOpen: (Uri, Mode, String?) -> Unit,
     onAlbum: (String) -> Unit,
     onSettings: () -> Unit,
+    onMotionPick: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -92,15 +93,6 @@ fun HomeScreen(
     }
     val browse = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) onOpen(u, pendingMode, null)
-    }
-    val pickMotion = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
-        if (u != null) scope.launch {
-            busy = true
-            val f = withContext(Dispatchers.IO) { runCatching { MotionPhoto.extract(ctx, u) }.getOrNull() }
-            busy = false
-            if (f == null) Toast.makeText(ctx, "这张照片里没有动态视频", Toast.LENGTH_SHORT).show()
-            else onOpen(Uri.fromFile(f), pendingMode, "动态照片_${f.nameWithoutExtension.substringAfter('_')}.mp4")
-        }
     }
     fun chooseVideo(m: Mode) {
         pendingMode = m
@@ -150,10 +142,7 @@ fun HomeScreen(
                 Hero(
                     onPick = { chooseVideo(Mode.MANUAL) },
                     onBrowse = { pendingMode = Mode.MANUAL; browse.launch(arrayOf("video/*")) },
-                    onMotion = {
-                        pendingMode = Mode.MANUAL
-                        pickMotion.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
+                    onMotion = onMotionPick,
                 )
             }
 
