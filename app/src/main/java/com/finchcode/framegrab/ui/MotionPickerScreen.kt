@@ -60,29 +60,42 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.finchcode.framegrab.core.MotionPhoto
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val HEAD = 192 * 1024
+private data class Row2(val id: Long, val uri: Uri, val mod: Long, val special: Boolean)
 
-private data class Row2(val uri: Uri, val special: Boolean)
-
+/** Only jpeg/heic, skips tiny files and screenshots (they can never hold a video). */
 private fun queryImages(ctx: Context): List<Row2> {
+    val coll = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val out = ArrayList<Row2>()
     fun run(withSpecial: Boolean): Boolean = try {
-        val proj = if (withSpecial) arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE, "_special_format")
-        else arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE)
         out.clear()
-        ctx.contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, null, null,
-            MediaStore.Images.Media.DATE_ADDED + " DESC",
-        )?.use { c ->
-            while (c.moveToNext() && out.size < 4000) {
+        val proj = mutableListOf(
+            MediaStore.Images.Media._ID, MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH,
+        )
+        if (withSpecial) proj += "_special_format"
+        ctx.contentResolver.query(coll, proj.toTypedArray(), null, null, MediaStore.Images.Media.DATE_ADDED + " DESC")?.use { c ->
+            while (c.moveToNext() && out.size < 6000) {
                 val mime = c.getString(1) ?: ""
                 if (!(mime.contains("jpeg") || mime.contains("heic") || mime.contains("heif"))) continue
-                val sp = withSpecial && !c.isNull(2) && c.getInt(2) == 3
-                out += Row2(android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)), sp)
+                if (c.getLong(3) < 200 * 1024) continue
+                val name = c.getString(4) ?: ""
+                val path = c.getString(5) ?: ""
+                if (name.startsWith("Screenshot", true) || path.contains("Screenshot", true) || path.contains("Screenrecord", true)) continue
+                val sp = withSpecial && !c.isNull(6) && c.getInt(6) == 3
+                val id = c.getLong(0)
+                out += Row2(id, android.content.ContentUris.withAppendedId(coll, id), c.getLong(2), sp)
             }
         }
         true
@@ -95,18 +108,97 @@ private fun queryImages(ctx: Context): List<Row2> {
     return out
 }
 
-private fun isMotion(ctx: Context, uri: Uri): Boolean = try {
-    ctx.contentResolver.openInputStream(uri)?.use { ins ->
-        val buf = ByteArray(HEAD)
-        var n = 0
-        while (n < HEAD) {
-            val r = ins.read(buf, n, HEAD - n)
-            if (r <= 0) break
-            n += r
+/** Persistent scan results so the next visit is instant. */
+private class Index(ctx: Context) {
+    private val file = File(ctx.filesDir, "motion_index.txt")
+    private val map = HashMap<Long, Pair<Long, Boolean>>()
+    private var w: java.io.BufferedWriter? = null
+
+    init {
+        runCatching {
+            file.forEachLine { l ->
+                val p = l.split(',')
+                if (p.size == 3) map[p[0].toLong()] = p[1].toLong() to (p[2] == "1")
+            }
         }
-        val t = String(buf, 0, n, Charsets.ISO_8859_1)
-        t.contains("MotionPhoto=\"1\"") || t.contains("MicroVideo=\"1\"") ||
-            t.contains("Semantic=\"MotionPhoto\"") || t.contains("MotionPhoto>1<")
+    }
+
+    fun get(r: Row2): Boolean? = map[r.id]?.takeIf { it.first == r.mod }?.second
+
+    @Synchronized
+    fun put(r: Row2, v: Boolean) {
+        map[r.id] = r.mod to v
+        val bw = w ?: java.io.BufferedWriter(java.io.FileWriter(file, true)).also { w = it }
+        bw.write("${r.id},${r.mod},${if (v) 1 else 0}\n")
+    }
+
+    @Synchronized
+    fun flush() { runCatching { w?.flush() } }
+
+    @Synchronized
+    fun close() { runCatching { w?.close() }; w = null }
+}
+
+private fun readAt(ch: FileChannel, pos: Long, len: Int): ByteArray {
+    if (len <= 0) return ByteArray(0)
+    val bb = ByteBuffer.allocate(len)
+    var p = pos
+    while (bb.hasRemaining()) {
+        val r = ch.read(bb, p)
+        if (r <= 0) break
+        p += r
+    }
+    return bb.array().copyOf(bb.position())
+}
+
+/** Walks JPEG segment headers and returns the XMP packet, reading only a few KB. */
+private fun jpegXmp(ch: FileChannel): String? {
+    var pos = 2L
+    repeat(64) {
+        val h = readAt(ch, pos, 4)
+        if (h.size < 4 || (h[0].toInt() and 0xFF) != 0xFF) return null
+        val m = h[1].toInt() and 0xFF
+        if (m == 0xDA || m == 0xD9) return null
+        val len = ((h[2].toInt() and 0xFF) shl 8) or (h[3].toInt() and 0xFF)
+        if (m == 0xE1) {
+            val t = String(readAt(ch, pos + 4, len - 2), Charsets.ISO_8859_1)
+            if (t.startsWith("http://ns.adobe.com/xap/1.0/")) return t
+        }
+        pos += 2 + len
+    }
+    return null
+}
+
+private fun xmpSaysMotion(t: String) =
+    t.contains("MotionPhoto=\"1\"") || t.contains("MicroVideo=\"1\"") ||
+        t.contains("Semantic=\"MotionPhoto\"") || t.contains("MotionPhoto>1<")
+
+private fun videoLen(t: String): Long? =
+    Regex("MicroVideoOffset=\"(\\d+)\"").find(t)?.groupValues?.get(1)?.toLongOrNull()
+        ?: Regex("Semantic=\"MotionPhoto\"[^>]*?Length=\"(\\d+)\"").find(t)?.groupValues?.get(1)?.toLongOrNull()
+        ?: Regex("Length=\"(\\d+)\"[^>]*?Semantic=\"MotionPhoto\"").find(t)?.groupValues?.get(1)?.toLongOrNull()
+
+private fun isMotion(ctx: Context, uri: Uri): Boolean = try {
+    ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+        val ch = FileInputStream(pfd.fileDescriptor).channel
+        val size = ch.size()
+        val sig = readAt(ch, 0, 2)
+        val isJpeg = sig.size == 2 && (sig[0].toInt() and 0xFF) == 0xFF && (sig[1].toInt() and 0xFF) == 0xD8
+        val xmp = if (isJpeg) jpegXmp(ch) else String(readAt(ch, 0, 256 * 1024), Charsets.ISO_8859_1)
+        if (xmp == null || !xmpSaysMotion(xmp)) false
+        else {
+            // the XMP flag can outlive a deleted video, so confirm an mp4 really sits at the end
+            val len = videoLen(xmp)
+            if (len == null || len <= 0 || len >= size) true
+            else {
+                val at = readAt(ch, size - len, 8)
+                if (at.size == 8 && String(at, 4, 4, Charsets.ISO_8859_1) == "ftyp") true
+                else {
+                    val from = maxOf(0L, size - len - 4096)
+                    String(readAt(ch, from, (size - from).toInt()), Charsets.ISO_8859_1).contains("ftyp")
+                }
+            }
+        }
     } ?: false
 } catch (_: Exception) {
     false
@@ -130,14 +222,33 @@ fun MotionPickerScreen(onBack: () -> Unit, onPicked: (Uri, String) -> Unit) {
     LaunchedEffect(granted) {
         if (!granted) return@LaunchedEffect
         scanning = true
-        val rows = withContext(Dispatchers.IO) { queryImages(ctx) }
-        total = rows.size
-        for (batch in rows.chunked(24)) {
-            val hits = withContext(Dispatchers.IO) { batch.filter { it.special || isMotion(ctx, it.uri) } }
-            found.addAll(hits.map { it.uri })
-            scanned += batch.size
+        val index = Index(ctx)
+        try {
+            val rows = withContext(Dispatchers.IO) { queryImages(ctx) }
+            total = rows.size
+            val todo = ArrayList<Row2>()
+            for (r in rows) {
+                val known = if (r.special) true else index.get(r)
+                if (known == null) todo += r else {
+                    if (known) found += r.uri
+                    scanned++
+                }
+            }
+            for (batch in todo.chunked(8)) {
+                val res = coroutineScope {
+                    batch.map { r -> async(Dispatchers.IO) { isMotion(ctx, r.uri) } }.awaitAll()
+                }
+                batch.forEachIndexed { i, r ->
+                    index.put(r, res[i])
+                    if (res[i]) found += r.uri
+                }
+                index.flush()
+                scanned += batch.size
+            }
+        } finally {
+            index.close()
+            scanning = false
         }
-        scanning = false
     }
 
     fun pick(u: Uri) {
