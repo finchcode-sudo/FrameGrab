@@ -119,19 +119,21 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
 
     private fun us(frame: Int) = (frame * 1_000_000.0 / info.fps).toLong()
 
-    /** Full-resolution frame. */
+    /** Full-resolution frame at the nominal time of [frame] (time based, so variable-frame-rate videos stay in sync). */
     @Synchronized
-    fun full(frame: Int): Bitmap? {
+    fun full(frame: Int): Bitmap? = fullAt(us(frame.coerceIn(0, info.frameCount - 1)))
+
+    /** Full-resolution frame that the player shows at [ms] (the frame covering that instant). */
+    @Synchronized
+    fun fullAtTime(ms: Long): Bitmap? {
+        val half = (500_000.0 / info.fps).toLong()
+        return fullAt(max(0L, ms * 1000 - half))
+    }
+
+    private fun fullAt(us: Long): Bitmap? {
         if (closed) return null
-        val idx = frame.coerceIn(0, info.frameCount - 1)
-        if (info.indexable) {
-            try {
-                r.getFrameAtIndex(idx)?.let { return fixRotation(it) }
-            } catch (_: Exception) {
-            }
-        }
         return try {
-            r.getFrameAtTime(us(idx), MediaMetadataRetriever.OPTION_CLOSEST)
+            r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST)
         } catch (_: Exception) {
             null
         }

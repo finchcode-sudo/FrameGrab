@@ -219,7 +219,7 @@ private fun Editor(
     val last = info.frameCount - 1
     val frame = ((posMs * info.fps) / 1000.0).roundToInt().coerceIn(0, last)
     fun seekFrame(i: Int) {
-        val t = floor(i.coerceIn(0, last) * 1000.0 / info.fps).toLong()
+        val t = Math.ceil(i.coerceIn(0, last) * 1000.0 / info.fps).toLong()
         player.seekTo(t)
         posMs = t
     }
@@ -257,10 +257,11 @@ private fun Editor(
         cancel.set(false)
         if (mode == Mode.MANUAL) {
             val idx = frame
+            val at = player.currentPosition
             scope.launch {
                 launch { flash.snapTo(0.85f); flash.animateTo(0f, tween(380)) }
                 val base = manualSession ?: Session.new(info.name, Mode.MANUAL)
-                val s = withContext(Dispatchers.IO) { Exporter.run(ctx, src, info, listOf(idx), base, cancel) {} }
+                val s = withContext(Dispatchers.IO) { Exporter.run(ctx, src, info, listOf(idx), base, cancel, at) {} }
                 if (s.items.size > base.items.size) {
                     manualSession = s
                     lastUri = s.items.last()
