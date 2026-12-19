@@ -1,7 +1,9 @@
 package com.finchcode.framegrab.ui
 
 import android.graphics.Color as AColor
+import android.graphics.Bitmap
 import android.net.Uri
+import android.view.TextureView
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -110,7 +112,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.finchcode.framegrab.core.Exporter
+import com.finchcode.framegrab.core.FrameProvider
 import com.finchcode.framegrab.core.FrameSource
+import com.finchcode.framegrab.core.Grabber
 import com.finchcode.framegrab.core.Mode
 import com.finchcode.framegrab.core.Params
 import com.finchcode.framegrab.core.Planner
@@ -198,6 +202,9 @@ private fun Editor(
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+    // Photos are taken from the player's own picture, so what you see is what gets saved.
+    val tvHolder = remember { arrayOfNulls<TextureView>(1) }
+    val grabber = remember(player) { Grabber(player, tvHolder, info) }
     LaunchedEffect(active) { if (!active) player.pause() }
     val lifecycle = LocalLifecycleOwner.current
     DisposableEffect(lifecycle) {
@@ -225,20 +232,6 @@ private fun Editor(
     }
     fun seekFrame(i: Int) = seekMs(Math.ceil(info.timeUs(i.coerceIn(0, last)) / 1000.0).toLong())
     val durF = max(1L, info.durationMs).toFloat()
-
-    // While paused, show the frame from the same decoder that gets saved, so the picture,
-    // the timeline and the saved photo always agree. ExoPlayer is only used while playing.
-    var still by remember(info) { mutableStateOf<ImageBitmap?>(null) }
-    val stillSide = min(960, max(info.width, info.height))
-    LaunchedEffect(frame, playing) {
-        if (playing) {
-            still = null
-            return@LaunchedEffect
-        }
-        delay(40)
-        val b = withContext(Dispatchers.IO) { src.small(frame, stillSide) }
-        if (b != null) still = b.asImageBitmap()
-    }
 
     var mode by remember { mutableStateOf(initialMode) }
     var params by remember { mutableStateOf(Params()) }
@@ -272,11 +265,21 @@ private fun Editor(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         cancel.set(false)
         if (mode == Mode.MANUAL) {
-            val idx = frame
             scope.launch {
+                // grab what is on screen right now, then save it
+                val bmp = grabber.current()
+                val idx = info.frameAt(player.currentPosition).coerceIn(0, last)
+                if (bmp == null) {
+                    snackbar.showSnackbar("保存失败")
+                    return@launch
+                }
                 launch { flash.snapTo(0.85f); flash.animateTo(0f, tween(380)) }
+                val one = object : FrameProvider {
+                    override fun full(frame: Int): Bitmap? = bmp
+                    override fun small(frame: Int, side: Int): Bitmap? = null
+                }
                 val base = manualSession ?: Session.new(info.name, Mode.MANUAL)
-                val s = withContext(Dispatchers.IO) { Exporter.run(ctx, src, info, listOf(idx), base, cancel) {} }
+                val s = withContext(Dispatchers.IO) { Exporter.run(ctx, one, info, listOf(idx), base, cancel) {} }
                 if (s.items.size > base.items.size) {
                     manualSession = s
                     lastUri = s.items.last()
@@ -291,11 +294,12 @@ private fun Editor(
         val a = rangeStart
         val b = rangeEnd
         val cur = frame
+        val pos0 = player.currentPosition
         scope.launch {
             val frames = if (m == Mode.SMART) {
                 task = TaskState("正在分析画面…", 0, 100, true)
                 withContext(Dispatchers.IO) {
-                    Smart.pick(src, a..b, p.smart, p.diversity, p.facePref, { task = TaskState("正在分析画面…", (it * 100).toInt(), 100, true) }, { cancel.get() })
+                    Smart.pick(grabber, a..b, p.smart, p.diversity, p.facePref, { task = TaskState("正在分析画面…", (it * 100).toInt(), 100, true) }, { cancel.get() })
                 }
             } else Planner.plan(m, p, info, a, b, cur)
             if (cancel.get() || frames.isEmpty()) {
@@ -304,11 +308,12 @@ private fun Editor(
             }
             task = TaskState("正在导出照片", 0, frames.size)
             val s = withContext(Dispatchers.IO) {
-                Exporter.run(ctx, src, info, frames, Session.new(info.name, m), cancel) {
+                Exporter.run(ctx, grabber, info, frames, Session.new(info.name, m), cancel) {
                     task = TaskState("正在导出照片", it, frames.size)
                 }
             }
             task = null
+            player.seekTo(pos0)
             if (s.items.isNotEmpty()) {
                 lastUri = s.items.last()
                 lastSession = s.id
@@ -344,19 +349,13 @@ private fun Editor(
                 Box(Modifier.align(Alignment.Center).aspectRatio(info.width.toFloat() / info.height)) {
                 AndroidView(
                     factory = {
-                        PlayerView(it).apply {
-                            useController = false
-                            setShutterBackgroundColor(AColor.BLACK)
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            this.player = player
+                        TextureView(it).also { v ->
+                            tvHolder[0] = v
+                            player.setVideoTextureView(v)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-                val st = still
-                if (!playing && st != null) {
-                    Image(st, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                }
                 }
                 Row(
                     Modifier

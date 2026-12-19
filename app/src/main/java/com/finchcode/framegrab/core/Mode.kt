@@ -40,12 +40,11 @@ object Exporter {
     /** Saves [frames] into [session]; blocking, call off the main thread. */
     fun run(
         ctx: Context,
-        src: FrameSource,
+        src: FrameProvider,
         info: VideoInfo,
         frames: List<Int>,
         session: Session,
         cancel: AtomicBoolean,
-        atMs: Long? = null,
         progress: (Int) -> Unit,
     ): Session {
         val prefs = Prefs(ctx)
@@ -53,8 +52,8 @@ object Exporter {
         var bytes = session.bytes
         for ((n, idx) in frames.withIndex()) {
             if (cancel.get()) break
-            val bmp = (if (atMs != null) src.fullAtTime(atMs) else src.full(idx)) ?: continue
-            val t = atMs ?: info.timeOf(idx)
+            val bmp = src.full(idx) ?: continue
+            val t = info.timeOf(idx)
             val name = String.format(
                 Locale.US, "%s_%06d_%02dm%02ds%03d",
                 info.baseName, idx + 1, t / 60000, (t / 1000) % 60, t % 1000,

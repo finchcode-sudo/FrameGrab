@@ -164,7 +164,16 @@ data class VideoInfo(
 
 // ---------------------------------------------------------------- frame source
 
-class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
+/** Something that can hand out the picture of a given frame. */
+interface FrameProvider {
+    /** Full-resolution picture of [frame]. */
+    fun full(frame: Int): Bitmap?
+
+    /** Picture of [frame] with its longest side = [side]. */
+    fun small(frame: Int, side: Int): Bitmap?
+}
+
+class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable, FrameProvider {
     private val r = MediaMetadataRetriever().apply { setDataSource(ctx, info.uri) }
     // separate decoder for the timeline thumbnails so they never queue behind seeks
     private val rt = MediaMetadataRetriever().apply { setDataSource(ctx, info.uri) }
@@ -175,7 +184,7 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
 
     /** Full-resolution frame at the nominal time of [frame] (time based, so variable-frame-rate videos stay in sync). */
     @Synchronized
-    fun full(frame: Int): Bitmap? = fullAt(us(frame.coerceIn(0, info.frameCount - 1)))
+    override fun full(frame: Int): Bitmap? = fullAt(us(frame.coerceIn(0, info.frameCount - 1)))
 
     /** Full-resolution frame that the player shows at [ms] (the frame covering that instant). */
     @Synchronized
@@ -192,7 +201,7 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
 
     /** Small exact frame, longest side = [side]. */
     @Synchronized
-    fun small(frame: Int, side: Int): Bitmap? {
+    override fun small(frame: Int, side: Int): Bitmap? {
         if (closed) return null
         val (w, h) = fit(side)
         return try {
@@ -400,7 +409,7 @@ object Planner {
 object Smart {
     /** Picks the sharpest, least-similar frames in [range]; optionally prefers open eyes and smiles. */
     fun pick(
-        src: FrameSource,
+        src: FrameProvider,
         range: IntRange,
         count: Int,
         diversity: Int,
