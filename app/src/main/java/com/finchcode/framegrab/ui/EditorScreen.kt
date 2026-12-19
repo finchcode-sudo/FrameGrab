@@ -226,6 +226,20 @@ private fun Editor(
     fun seekFrame(i: Int) = seekMs(Math.ceil(info.timeUs(i.coerceIn(0, last)) / 1000.0).toLong())
     val durF = max(1L, info.durationMs).toFloat()
 
+    // While paused, show the frame from the same decoder that gets saved, so the picture,
+    // the timeline and the saved photo always agree. ExoPlayer is only used while playing.
+    var still by remember(info) { mutableStateOf<ImageBitmap?>(null) }
+    val stillSide = min(1440, max(info.width, info.height))
+    LaunchedEffect(frame, playing) {
+        if (playing) {
+            still = null
+            return@LaunchedEffect
+        }
+        delay(40)
+        val b = withContext(Dispatchers.IO) { src.small(frame, stillSide) }
+        if (b != null) still = b.asImageBitmap()
+    }
+
     var mode by remember { mutableStateOf(initialMode) }
     var params by remember { mutableStateOf(Params()) }
     var rangeStart by remember { mutableIntStateOf(0) }
@@ -259,11 +273,10 @@ private fun Editor(
         cancel.set(false)
         if (mode == Mode.MANUAL) {
             val idx = frame
-            val at = player.currentPosition
             scope.launch {
                 launch { flash.snapTo(0.85f); flash.animateTo(0f, tween(380)) }
                 val base = manualSession ?: Session.new(info.name, Mode.MANUAL)
-                val s = withContext(Dispatchers.IO) { Exporter.run(ctx, src, info, listOf(idx), base, cancel, at) {} }
+                val s = withContext(Dispatchers.IO) { Exporter.run(ctx, src, info, listOf(idx), base, cancel) {} }
                 if (s.items.size > base.items.size) {
                     manualSession = s
                     lastUri = s.items.last()
@@ -340,6 +353,10 @@ private fun Editor(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+                val st = still
+                if (!playing && st != null) {
+                    Image(st, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                }
                 }
                 Row(
                     Modifier
