@@ -41,6 +41,8 @@ data class VideoInfo(
     val fps: Float,
     val frameCount: Int,
     val indexable: Boolean,
+    /** Presentation time (µs) of every video frame, sorted. Null if it could not be read. */
+    val ptsUs: LongArray? = null,
 ) {
     val baseName: String
         get() = name.substringBeforeLast('.').replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").take(60).ifBlank { "video" }
@@ -49,7 +51,30 @@ data class VideoInfo(
         get() = if (abs(fps - fps.roundToInt()) < 0.05f) fps.roundToInt().toString()
         else String.format(Locale.US, "%.2f", fps)
 
-    fun timeOf(frame: Int): Long = (frame * 1000.0 / fps).toLong()
+    /** Real presentation time of [frame] in µs (works for variable-frame-rate videos). */
+    fun timeUs(frame: Int): Long {
+        val f = frame.coerceIn(0, frameCount - 1)
+        val p = ptsUs
+        return if (p != null && f < p.size) p[f] else (f * 1_000_000.0 / fps).toLong()
+    }
+
+    fun timeOf(frame: Int): Long = timeUs(frame) / 1000
+
+    /** The frame the player shows at [us]: the last frame whose time is <= [us]. */
+    fun frameAtUs(us: Long): Int {
+        val p = ptsUs
+        if (p == null || p.isEmpty()) return ((us * fps) / 1_000_000.0).roundToInt().coerceIn(0, frameCount - 1)
+        var lo = 0
+        var hi = p.size - 1
+        var ans = 0
+        while (lo <= hi) {
+            val m = (lo + hi) ushr 1
+            if (p[m] <= us) { ans = m; lo = m + 1 } else hi = m - 1
+        }
+        return ans.coerceIn(0, frameCount - 1)
+    }
+
+    fun frameAt(ms: Long): Int = frameAtUs(ms * 1000)
 
     companion object {
         fun load(ctx: Context, uri: Uri, nameOverride: String?): VideoInfo {
@@ -65,16 +90,36 @@ data class VideoInfo(
             require(dur > 0 && rawW > 0) { "无法读取视频" }
 
             var fps = 0f
+            var pts: LongArray? = null
             runCatching {
                 val ex = MediaExtractor()
                 ex.setDataSource(ctx, uri, null)
+                var vt = -1
                 for (i in 0 until ex.trackCount) {
                     val f = ex.getTrackFormat(i)
-                    if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
-                        f.containsKey(MediaFormat.KEY_FRAME_RATE)
-                    ) {
-                        fps = runCatching { f.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
-                            .getOrElse { f.getFloat(MediaFormat.KEY_FRAME_RATE) }
+                    if (vt < 0 && f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                        vt = i
+                        if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            fps = runCatching { f.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
+                                .getOrElse { f.getFloat(MediaFormat.KEY_FRAME_RATE) }
+                        }
+                    }
+                }
+                if (vt >= 0) {
+                    ex.selectTrack(vt)
+                    var arr = LongArray(4096)
+                    var n = 0
+                    while (true) {
+                        val t = ex.sampleTime
+                        if (t < 0) break
+                        if (n == arr.size) arr = arr.copyOf(n * 2)
+                        arr[n++] = t
+                        if (!ex.advance()) break
+                    }
+                    if (n > 1) {
+                        val a = arr.copyOf(n)
+                        a.sort()
+                        pts = a
                     }
                 }
                 ex.release()
@@ -84,7 +129,12 @@ data class VideoInfo(
                 if (fps <= 0f || abs(est - fps) > 1.5f) fps = est
             }
             if (fps <= 0f) fps = 30f
-            val count = if (fc != null && fc > 0) fc else max(1, (dur * fps / 1000f).toInt())
+            var count = if (fc != null && fc > 0) fc else max(1, (dur * fps / 1000f).toInt())
+            pts?.let { p ->
+                count = p.size
+                val span = p[p.size - 1] - p[0]
+                if (span > 0) fps = (p.size - 1) * 1_000_000f / span
+            }
 
             val swap = rot % 180 != 0
             return VideoInfo(
@@ -96,7 +146,8 @@ data class VideoInfo(
                 durationMs = dur,
                 fps = fps,
                 frameCount = count,
-                indexable = fc != null && fc > 0,
+                indexable = (fc != null && fc > 0) || pts != null,
+                ptsUs = pts,
             )
         }
 
@@ -117,7 +168,7 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
     private val r = MediaMetadataRetriever().apply { setDataSource(ctx, info.uri) }
     private var closed = false
 
-    private fun us(frame: Int) = (frame * 1_000_000.0 / info.fps).toLong()
+    private fun us(frame: Int) = info.timeUs(frame)
 
     /** Full-resolution frame at the nominal time of [frame] (time based, so variable-frame-rate videos stay in sync). */
     @Synchronized
@@ -125,10 +176,7 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
 
     /** Full-resolution frame that the player shows at [ms] (the frame covering that instant). */
     @Synchronized
-    fun fullAtTime(ms: Long): Bitmap? {
-        val half = (500_000.0 / info.fps).toLong()
-        return fullAt(max(0L, ms * 1000 - half))
-    }
+    fun fullAtTime(ms: Long): Bitmap? = full(info.frameAt(ms))
 
     private fun fullAt(us: Long): Bitmap? {
         if (closed) return null
@@ -157,7 +205,7 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
         if (closed) return null
         val (w, h) = fit(side)
         return try {
-            r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, h)
+            r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, w, h)
         } catch (_: Exception) {
             null
         }
@@ -302,26 +350,42 @@ object Planner {
         return when (mode) {
             Mode.MANUAL -> listOf(cur.coerceIn(0, last))
             Mode.SMART -> emptyList()
-            Mode.INTERVAL -> step(s, e, p.intervalSec * info.fps)
-            Mode.PER_SECOND -> step(s, e, max(1f, info.fps / p.perSecond))
+            Mode.INTERVAL -> byTime(s, e, info, p.intervalSec * 1000.0)
+            Mode.PER_SECOND ->
+                if (p.perSecond >= info.fps.roundToInt()) (s..e).toList().take(CAP)
+                else byTime(s, e, info, 1000.0 / p.perSecond)
             Mode.COUNT -> {
                 val n = p.count
                 if (e == s || n <= 1) listOf(s)
-                else (0 until n).map { s + ((e - s).toLong() * it / (n - 1)).toInt() }.distinct()
+                else {
+                    val t0 = info.timeUs(s)
+                    val t1 = info.timeUs(e)
+                    (0 until n).map { info.frameAtUs(t0 + (t1 - t0) * it / (n - 1)).coerceIn(s, e) }.distinct()
+                }
             }
             Mode.BURST -> {
-                val r = (p.burstSec * info.fps).roundToInt().coerceAtLeast(1)
-                ((cur - r).coerceAtLeast(0)..(cur + r).coerceAtMost(last)).toList()
+                val c = cur.coerceIn(0, last)
+                val tc = info.timeUs(c)
+                val w = (p.burstSec * 1_000_000).toLong()
+                var lo = c
+                while (lo > 0 && info.timeUs(lo - 1) >= tc - w) lo--
+                var hi = c
+                while (hi < last && info.timeUs(hi + 1) <= tc + w) hi++
+                (lo..hi).toList()
             }
         }
     }
 
-    private fun step(s: Int, e: Int, stepFrames: Float): List<Int> {
+    /** One frame every [stepMs] of real video time (the frame the player shows at that time). */
+    private fun byTime(s: Int, e: Int, info: VideoInfo, stepMs: Double): List<Int> {
         val out = ArrayList<Int>()
+        val t0 = info.timeUs(s)
+        val t1 = info.timeUs(e)
         var i = 0
         while (out.size < CAP) {
-            val idx = s + (i * stepFrames).roundToInt()
-            if (idx > e) break
+            val t = t0 + (i * stepMs * 1000).toLong()
+            if (t > t1) break
+            val idx = info.frameAtUs(t).coerceIn(s, e)
             if (out.isEmpty() || out.last() != idx) out += idx
             i++
         }

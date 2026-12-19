@@ -46,6 +46,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
     val appCtx = LocalContext.current
     val prefs = remember { Prefs(appCtx) }
+    val appVer = remember { runCatching { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName }.getOrNull() ?: "" }
     var format by remember { mutableStateOf(prefs.format) }
     var quality by remember { mutableIntStateOf(prefs.quality) }
     var scale by remember { mutableIntStateOf(prefs.scale) }
@@ -120,7 +121,7 @@ fun SettingsScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
 
             SectionTitle("关于")
             Card {
-                Text("帧取 1.0", color = Fg.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("帧取 $appVer", color = Fg.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "所有处理都在手机本地完成，应用没有联网权限。",

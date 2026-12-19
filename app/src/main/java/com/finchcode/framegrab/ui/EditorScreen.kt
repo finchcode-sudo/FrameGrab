@@ -217,12 +217,14 @@ private fun Editor(
     }
 
     val last = info.frameCount - 1
-    val frame = ((posMs * info.fps) / 1000.0).roundToInt().coerceIn(0, last)
-    fun seekFrame(i: Int) {
-        val t = Math.ceil(i.coerceIn(0, last) * 1000.0 / info.fps).toLong()
+    val frame = info.frameAt(posMs).coerceIn(0, last)
+    fun seekMs(ms: Long) {
+        val t = ms.coerceIn(0L, info.durationMs)
         player.seekTo(t)
         posMs = t
     }
+    fun seekFrame(i: Int) = seekMs(Math.ceil(info.timeUs(i.coerceIn(0, last)) / 1000.0).toLong())
+    val durF = max(1L, info.durationMs).toFloat()
 
     var mode by remember { mutableStateOf(initialMode) }
     var params by remember { mutableStateOf(Params()) }
@@ -374,12 +376,15 @@ private fun Editor(
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Timeline(
                     thumbs = thumbs,
-                    fraction = if (last > 0) frame / last.toFloat() else 0f,
-                    start = if (last > 0) rangeStart / last.toFloat() else 0f,
-                    end = if (last > 0) rangeEnd / last.toFloat() else 1f,
+                    fraction = (posMs / durF).coerceIn(0f, 1f),
+                    start = if (rangeStart <= 0) 0f else (info.timeUs(rangeStart) / 1000f / durF).coerceIn(0f, 1f),
+                    end = if (rangeEnd >= last) 1f else (info.timeUs(rangeEnd) / 1000f / durF).coerceIn(0f, 1f),
                     showRange = mode.usesRange,
-                    onSeek = { f -> player.pause(); seekFrame((f * last).roundToInt()) },
-                    onRange = { a, b -> rangeStart = (a * last).roundToInt(); rangeEnd = (b * last).roundToInt() },
+                    onSeek = { f -> player.pause(); seekMs((f * durF).toLong()) },
+                    onRange = { a, b ->
+                        rangeStart = if (a <= 0f) 0 else info.frameAt((a * durF).toLong())
+                        rangeEnd = if (b >= 1f) last else info.frameAt((b * durF).toLong())
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
 
@@ -389,8 +394,7 @@ private fun Editor(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val sec = max(1, info.fps.roundToInt())
-                    StepButton(Icons.Rounded.KeyboardDoubleArrowLeft, "1s") { player.pause(); seekFrame(frame - sec) }
+                    StepButton(Icons.Rounded.KeyboardDoubleArrowLeft, "1s") { player.pause(); seekMs(info.timeOf(frame) - 1000) }
                     StepButton(Icons.Rounded.ChevronLeft, "1f") { player.pause(); seekFrame(frame - 1) }
                     val src2 = remember { MutableInteractionSource() }
                     Box(
@@ -413,7 +417,7 @@ private fun Editor(
                         )
                     }
                     StepButton(Icons.Rounded.ChevronRight, "1f") { player.pause(); seekFrame(frame + 1) }
-                    StepButton(Icons.Rounded.KeyboardDoubleArrowRight, "1s") { player.pause(); seekFrame(frame + sec) }
+                    StepButton(Icons.Rounded.KeyboardDoubleArrowRight, "1s") { player.pause(); seekMs(info.timeOf(frame) + 1000) }
                 }
                 Spacer(Modifier.height(8.dp))
 
