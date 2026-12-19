@@ -229,7 +229,7 @@ private fun Editor(
     // While paused, show the frame from the same decoder that gets saved, so the picture,
     // the timeline and the saved photo always agree. ExoPlayer is only used while playing.
     var still by remember(info) { mutableStateOf<ImageBitmap?>(null) }
-    val stillSide = min(1440, max(info.width, info.height))
+    val stillSide = min(960, max(info.width, info.height))
     LaunchedEffect(frame, playing) {
         if (playing) {
             still = null

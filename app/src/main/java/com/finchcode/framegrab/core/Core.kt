@@ -166,7 +166,10 @@ data class VideoInfo(
 
 class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
     private val r = MediaMetadataRetriever().apply { setDataSource(ctx, info.uri) }
-    private var closed = false
+    // separate decoder for the timeline thumbnails so they never queue behind seeks
+    private val rt = MediaMetadataRetriever().apply { setDataSource(ctx, info.uri) }
+    private val thumbLock = Any()
+    @Volatile private var closed = false
 
     private fun us(frame: Int) = info.timeUs(frame)
 
@@ -199,15 +202,16 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
         }
     }
 
-    /** Fast keyframe thumbnail. */
-    @Synchronized
+    /** Fast keyframe thumbnail (nearest sync frame, no decoding up to the exact frame). */
     fun thumb(timeUs: Long, side: Int): Bitmap? {
-        if (closed) return null
         val (w, h) = fit(side)
-        return try {
-            r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, w, h)
-        } catch (_: Exception) {
-            null
+        synchronized(thumbLock) {
+            if (closed) return null
+            return try {
+                rt.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, h)
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -227,12 +231,10 @@ class FrameSource(ctx: Context, private val info: VideoInfo) : Closeable {
         return b
     }
 
-    @Synchronized
     override fun close() {
-        if (!closed) {
-            closed = true
-            runCatching { r.release() }
-        }
+        closed = true
+        synchronized(this) { runCatching { r.release() } }
+        synchronized(thumbLock) { runCatching { rt.release() } }
     }
 }
 
